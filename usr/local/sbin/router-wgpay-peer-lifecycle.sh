@@ -137,6 +137,23 @@ case "$MODE" in
     "$PEER_PROTOCOL_CLI" set "$PEER_PROTOCOL_INTERFACE" peer "$public_key" preshared-key "$psk_file" allowed-ips "$tunnel_ip/32" || { peer_stop runtime_peer_ensure_failed 73; exit $?; }
     actual="$(peer_runtime_ip_for_key "$PEER_PROTOCOL_CLI" "$PEER_PROTOCOL_INTERFACE" "$public_key")"
     [ "$actual" = "$tunnel_ip/32" ] || { peer_stop runtime_peer_ensure_verify_failed 74; exit $?; }
+    # The generation is an opaque decimal hash, not a monotonic counter.
+    old_generation="$(printf '%s\n' "$existing" | awk -F '\t' '{print $8}')"
+    if [ "$old_generation" != "$desired_generation" ]; then
+      now="$(date +%s)"
+      awk -F '\t' -v id="$profile_id" -v generation="$desired_generation" -v now="$now" '
+        BEGIN{OFS="\t"}
+        /^#/{print;next}
+        ("id:" $1)==("id:" id){$8=generation;$10=now;n++}
+        {print}
+        END{if(n!=1)exit 61}
+      ' "$PEER_REGISTRY_FILE" > "$WORK/registry.generation" || { peer_stop ensure_generation_render_failed 72; exit $?; }
+      peer_registry_validate "$WORK/registry.generation" || { peer_stop ensure_generation_invalid 72; exit $?; }
+      if ! peer_atomic_write "$WORK/registry.generation" "$PEER_REGISTRY_FILE" 600; then
+        rm -f "$PEER_REGISTRY_FILE.tmp.$$"
+        peer_stop ensure_generation_write_failed 73; exit $?
+      fi
+    fi
     echo RESULT=PASS_PEER_RUNTIME_ENSURE
     echo profile_id="$profile_id"
     echo protocol="$protocol"
